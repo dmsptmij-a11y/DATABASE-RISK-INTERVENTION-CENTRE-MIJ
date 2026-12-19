@@ -2135,6 +2135,133 @@
             if (existingSession) activateAppSession(existingSession, getSavedActivePage());
             else if (isCloudConfigured()) syncAbsensiFromCloud();
         })();
+// =========================================================================
+// UNIFIED CLOUD BRIDGE (100% ONLINE - NO LOCAL STORAGE)
+// Ganti URL di bawah ini dengan URL Web App Deployment GAS terbaru Anda
+// =========================================================================
+window.RIC_CLOUD_API_URL = "https://script.google.com/macros/s/GANTI_DENGAN_URL_DEPLOYMENT_BARU_ANDA/exec";
+const RIC_CLOUD_TIMEOUT_MS = 15000;
+
+// In-Memory State (Tidak disimpan di localStorage / IndexedDB)
+window.RIC_CLOUD_STATE = {
+    units: [],
+    pengawas: [],
+    absensi: [],
+    realtimeLogs: [],
+    realtimeRecords: [],
+    postEvents: [],
+    coaching: [],
+    maintenance: [],
+    lastSync: null
+};
+
+async function ricCloudGet(params = {}) {
+    if (!window.RIC_CLOUD_API_URL || window.RIC_CLOUD_API_URL.includes("GANTI_DENGAN")) {
+        console.warn("RIC_CLOUD_API_URL belum diisi dengan URL Deployment GAS yang valid.");
+        return { ok: false, offline: true, data: null };
+    }
+    const url = new URL(window.RIC_CLOUD_API_URL.trim());
+    Object.entries(params).forEach(([k, v]) => {
+        if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
+    });
+    url.searchParams.set("_t", String(Date.now()));
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), RIC_CLOUD_TIMEOUT_MS);
+
+    try {
+        const res = await fetch(url.toString(), {
+            method: "GET",
+            cache: "no-store",
+            signal: controller.signal
+        });
+        clearTimeout(timer);
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const json = await res.json();
+        return { ok: true, data: json };
+    } catch (err) {
+        clearTimeout(timer);
+        console.error("RIC Cloud GET Error:", err);
+        return { ok: false, error: err, data: null };
+    }
+}
+
+async function ricCloudPost(payload = {}) {
+    if (!window.RIC_CLOUD_API_URL || window.RIC_CLOUD_API_URL.includes("GANTI_DENGAN")) {
+        console.warn("RIC_CLOUD_API_URL belum diisi dengan URL Deployment GAS yang valid.");
+        return { ok: false, offline: true, data: null };
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), RIC_CLOUD_TIMEOUT_MS);
+
+    try {
+        const res = await fetch(window.RIC_CLOUD_API_URL.trim(), {
+            method: "POST",
+            headers: { "Content-Type": "text/plain;charset=utf-8" },
+            body: JSON.stringify(payload),
+            signal: controller.signal
+        });
+        clearTimeout(timer);
+        const json = await res.json().catch(() => ({ ok: true }));
+        return { ok: true, data: json };
+    } catch (err) {
+        clearTimeout(timer);
+        console.error("RIC Cloud POST Error:", err);
+        return { ok: false, error: err, data: null };
+    }
+}
+
+// Listener Jembatan untuk semua iframe (STATUS, COACHING, REAL, POST)
+window.addEventListener("message", async (event) => {
+    const msg = event.data;
+    if (!msg || typeof msg !== "object" || !msg.requestId) return;
+
+    if (msg.type === "RIC_CLOUD_GET") {
+        const result = await ricCloudGet(msg.params || {});
+        if (event.source && typeof event.source.postMessage === "function") {
+            event.source.postMessage({
+                type: "RIC_CLOUD_GET_RESULT",
+                requestId: msg.requestId,
+                result
+            }, "*");
+        }
+    }
+
+    if (msg.type === "RIC_CLOUD_POST") {
+        const result = await ricCloudPost(msg.payload || {});
+        if (event.source && typeof event.source.postMessage === "function") {
+            event.source.postMessage({
+                type: "RIC_CLOUD_POST_RESULT",
+                requestId: msg.requestId,
+                result
+            }, "*");
+        }
+    }
+});
+
+// Tarik seluruh data terbaru dari Cloud (Multi-Device Sync)
+async function syncAllFromCloud() {
+    const res = await ricCloudGet({ action: "getAll" });
+    if (res.ok && res.data && res.data.ok) {
+        window.RIC_CLOUD_STATE.units = res.data.units || [];
+        window.RIC_CLOUD_STATE.pengawas = res.data.pengawas || [];
+        window.RIC_CLOUD_STATE.absensi = res.data.absensi || [];
+        window.RIC_CLOUD_STATE.realtimeLogs = res.data.realtimeLogs || [];
+        window.RIC_CLOUD_STATE.realtimeRecords = res.data.realtimeRecords || [];
+        window.RIC_CLOUD_STATE.postEvents = res.data.postEvents || [];
+        window.RIC_CLOUD_STATE.coaching = res.data.coaching || [];
+        window.RIC_CLOUD_STATE.maintenance = res.data.maintenance || [];
+        window.RIC_CLOUD_STATE.lastSync = new Date().toISOString();
+
+        // Broadcast Master Data terbaru ke semua iframe
+        window.RIC_MASTER_DATA = {
+            units: window.RIC_CLOUD_STATE.units,
+            pengawas: window.RIC_CLOUD_STATE.pengawas
+        };
+        window.dispatchEvent(new CustomEvent("ricMasterUpdated", { detail: window.RIC_MASTER_DATA }));
+    }
+    return res;
+}
     </script>
 </body>
 </html>
